@@ -40,7 +40,10 @@ single-line `KEY=value` entries, as expected by Docker's `--env-file`.
 Generate a new session secret with `openssl rand -base64 48` and store it privately.
 Use `AUTH_URL=https://datablox.erdd.org`,
 `AUTH0_ISSUER=https://adb.jp.auth0.com`, and
-`AUTH0_AUDIENCE=https://api.sapalo.dev` (the current backend API audience).
+`AUTH0_AUDIENCE=https://datablox.sapalo.dev` (the registered DataBlox API identifier
+in Auth0). This identifier is independent of the API's current hostname and must
+also match the backend's `AUTH0_API_AUDIENCE`. Keep the browser's API base URL at
+`https://api.sapalo.dev`.
 
 Treat the credentials formerly stored in `inventory.ini` as exposed. Removing
 them from the current file does not revoke them or remove them from Git history.

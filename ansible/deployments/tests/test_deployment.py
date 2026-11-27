@@ -43,7 +43,7 @@ class DeploymentPreflightTest(unittest.TestCase):
                 "AUTH0_CLIENT_ID": "test-client-id",
                 "AUTH0_CLIENT_SECRET": "test-client-secret",
                 "AUTH0_ISSUER": "https://adb.jp.auth0.com",
-                "AUTH0_AUDIENCE": "https://api.sapalo.dev",
+                "AUTH0_AUDIENCE": "https://datablox.sapalo.dev",
             }
             values.update(updates or {})
             env_file = root / "frontend.env"
@@ -80,11 +80,12 @@ class DeploymentPreflightTest(unittest.TestCase):
             {"mode": 0o644},
             {"version": "latest"},
             {"updates": {"AUTH0_AUDIENCE": ""}},
+            {"updates": {"AUTH0_AUDIENCE": "https://api.sapalo.dev"}},
             {"updates": {"AUTH0_CLIENT_SECRET": "your-client-secret"}},
             {"updates": {"AUTH_SECRET": "short"}},
             {"updates": {"AUTH_URL": "https://adb.sapalo.dev"}},
             {"updates": {"AUTH0_ISSUER": "https://untrusted.example"}},
-            {"updates": {"AUTH0_AUDIENCE": "https://api.sapalo.dev\nAUTH0_AUDIENCE="}},
+            {"updates": {"AUTH0_AUDIENCE": "https://datablox.sapalo.dev\nAUTH0_AUDIENCE="}},
         ]:
             with self.subTest(kwargs=kwargs):
                 result = self.run_preflight(**kwargs)

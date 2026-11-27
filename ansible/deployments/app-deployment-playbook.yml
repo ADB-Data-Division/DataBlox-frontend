@@ -40,6 +40,7 @@
           - runtime_content is search('(?m)^AUTH_SECRET=[^\r\n]{32,}$')
           - runtime_content is search('(?m)^AUTH_URL=https://datablox\.erdd\.org$')
           - runtime_content is search('(?m)^AUTH0_ISSUER=https://adb\.jp\.auth0\.com/?$')
+          - runtime_content is search('(?m)^AUTH0_AUDIENCE=https://datablox\.sapalo\.dev$')
         fail_msg: Runtime configuration must contain real Auth0 credentials, API audience, and session secret.
       vars:
         runtime_content: "{{ lookup('ansible.builtin.file', app_env_file) }}"
