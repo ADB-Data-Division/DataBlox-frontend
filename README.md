@@ -16,8 +16,8 @@ First, run the development server: `npm run dev`
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
 
-## Deploy on Vercel
+## Production deployment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+The frontend is configured for `https://datablox.erdd.org` on the shared backend VM.
+GitHub Actions builds ARM64/AMD64 images; Ansible deploys the frontend independently.
+See [deployment instructions](docs/deployments.md) for private configuration and releases.

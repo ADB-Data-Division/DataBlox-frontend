@@ -7,8 +7,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "jest",
-    "build-image": "docker build -t ghcr.io/darrensapalo/capacity-building-visualization:latest .",
-    "push-image": "docker push ghcr.io/darrensapalo/capacity-building-visualization:latest",
+    "build-image": "docker build -t ghcr.io/adb-data-division/datablox-frontend:local .",
+    "push-image": "docker push ghcr.io/adb-data-division/datablox-frontend:local",
     "docker-login": "./docker-login.sh",
     "build-and-push-image": "npm run build-image && npm run push-image"
   },

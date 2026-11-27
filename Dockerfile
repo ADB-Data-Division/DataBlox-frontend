@@ -14,10 +14,18 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package*.json ./
 
 # Install all dependencies in a single step
-RUN npm ci --frozen-lockfile && npm cache clean --force
+RUN npm ci --include=dev && npm cache clean --force
 
 # Copy application files
 COPY . .
+
+# Public URLs are embedded in the browser bundle at build time.
+ARG NEXT_PUBLIC_URL=https://datablox.erdd.org
+ARG NEXT_PUBLIC_BACKEND_URL=https://api.sapalo.dev
+ARG NEXT_PUBLIC_API_URL=https://api.sapalo.dev
+ENV NEXT_PUBLIC_URL=$NEXT_PUBLIC_URL
+ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 # Build the application
 RUN npm run build
@@ -31,8 +39,7 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Install runtime dependencies
-RUN apk add --no-cache \
-    && addgroup --system --gid 1001 nodejs \
+RUN addgroup --system --gid 1001 nodejs \
     && adduser --system --uid 1001 nextjs
 
 # Copy files from builder stage
@@ -46,10 +53,6 @@ RUN mkdir .next && chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Create health check
-RUN echo '#!/bin/sh\necho "OK"' > /app/health.sh && \
-    chmod +x /app/health.sh
-
 USER nextjs
 
 EXPOSE 3000
@@ -57,5 +60,5 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD [ "/app/health.sh" ]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/metadata', {signal: AbortSignal.timeout(4000)}).then(async r => { if (!r.ok || (await r.json()).status !== 'ok') process.exit(1); }).catch(() => process.exit(1))"]
 CMD ["node", "server.js"]

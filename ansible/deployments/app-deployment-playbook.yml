@@ -1,154 +1,149 @@
 ---
-- name: Deploy Datablox App
+- name: Deploy DataBlox frontend using the existing Docker and Traefik installation
   hosts: azure_vm
-  become: yes
   vars:
-      app_image: "ghcr.io/darrensapalo/capacity-building-visualization:latest"
-      app_name: "capacity-building-viz"
-      app_port: "3000"
-      # domain is now set in inventory.ini
+    app_image: "ghcr.io/adb-data-division/datablox-frontend:{{ deploy_version }}"
+    app_name: capacity-building-viz
+    app_port: "3000"
+    app_memory: 1g
+    app_env_file: "{{ playbook_dir }}/../../secrets/frontend.env"
+    app_config_dir: "/home/{{ ansible_user }}/config/datablox-frontend"
 
-      # Computed environment variables dictionary (uses values from inventory.ini with defaults)
-      app_env_vars:
-          PORT: "3000"
-          NEXT_PUBLIC_URL: "{{ app_url | default('https://' + domain) }}"
-          NEXT_PUBLIC_BACKEND_URL: "{{ backend_url | default('https://' + domain + '/api/v1') }}"
-          NEXT_PUBLIC_GRAPHQL_URL: "{{ graphql_url | default('https://hasura.' + domain + '/v1/graphql') }}"
-          NEXT_PUBLIC_AUTH0_DOMAIN: "{{ auth0_domain | default('auth.' + domain) }}"
-          NEXT_PUBLIC_AUTH0_CLIENT_ID: "{{ auth0_client_id | default('your-auth0-client-id') }}"
-          NEXT_PUBLIC_AUTH0_REDIRECT_URI: "{{ auth0_redirect_uri | default('https://' + domain + '/api/auth/callback') }}"
-          NEXT_PUBLIC_AUTH0_AUDIENCE: "{{ auth0_audience | default('https://hasura.' + domain + '/v1/graphql') }}"
-          NEXT_PUBLIC_GA_MEASUREMENT_ID: "{{ ga_measurement_id | default('G-XXXXXXXXXX') }}"
-          NEXT_PUBLIC_AMPLITUDE_API_KEY: "{{ amplitude_api_key | default('your-amplitude-key') }}"
-          # NextAuth.js specific environment variables
-          AUTH0_CLIENT_ID: "{{ auth0_client_id | default('your-auth0-client-id') }}"
-          AUTH0_CLIENT_SECRET: "{{ auth0_client_secret | default('your-auth0-client-secret') }}"
-          AUTH0_ISSUER: "{{ auth0_issuer | default('https://' + (auth0_domain | default('auth.' + domain))) }}"
-          AUTH_SECRET: "{{ auth_secret | default('your-auth-secret-key-here') }}"
+  pre_tasks:
+    - name: Require a pinned release and frontend hostname
+      ansible.builtin.assert:
+        that:
+          - (deploy_version | default('')) is match('^(sha-[0-9a-f]{40}|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$')
+          - domain == 'datablox.erdd.org'
+        fail_msg: Supply deploy_version=sha-<full commit SHA> or a semver release tag.
+
+    - name: Check private runtime configuration on the controller
+      ansible.builtin.stat:
+        path: "{{ app_env_file }}"
+      delegate_to: localhost
+      register: runtime_env
+
+    - name: Require a private runtime configuration file
+      ansible.builtin.assert:
+        that:
+          - runtime_env.stat.exists
+          - runtime_env.stat.isreg | default(false)
+          - runtime_env.stat.mode | default('') == '0600'
+        fail_msg: Create secrets/frontend.env from frontend.env.example and chmod 600 it.
+
+    - name: Validate required runtime settings before replacing the running container
+      ansible.builtin.assert:
+        that:
+          - runtime_content is search('(?m)^' ~ item ~ '=[^\r\n]+$')
+          - runtime_content | regex_findall('(?m)^' ~ item ~ '=') | length == 1
+          - runtime_content is not search('(?i)your-|placeholder|replace_me')
+          - runtime_content is search('(?m)^AUTH_SECRET=[^\r\n]{32,}$')
+          - runtime_content is search('(?m)^AUTH_URL=https://datablox\.erdd\.org$')
+          - runtime_content is search('(?m)^AUTH0_ISSUER=https://adb\.jp\.auth0\.com/?$')
+        fail_msg: Runtime configuration must contain real Auth0 credentials, API audience, and session secret.
+      vars:
+        runtime_content: "{{ lookup('ansible.builtin.file', app_env_file) }}"
+      loop:
+        - AUTH_SECRET
+        - AUTH_URL
+        - AUTH0_CLIENT_ID
+        - AUTH0_CLIENT_SECRET
+        - AUTH0_ISSUER
+        - AUTH0_AUDIENCE
+      no_log: true
 
   tasks:
-      - name: Pull latest application image
-        shell: docker pull {{ app_image }}
-        become_user: "{{ ansible_user }}"
-        register: pull_result
+    - name: Verify the shared Traefik network already exists
+      ansible.builtin.command: docker network inspect traefik
+      changed_when: false
 
-      - name: Display pull result
-        debug:
-            msg: "Image pull {{ 'successful' if pull_result.rc == 0 else 'failed' }}"
+    - name: Pull the requested frontend release before stopping the old container
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ app_image }}"]
 
-      - name: Stop existing container if running
-        shell: docker stop {{ app_name }}
-        ignore_errors: yes
-        become_user: "{{ ansible_user }}"
+    - name: Create a separate frontend configuration directory
+      ansible.builtin.file:
+        path: "{{ app_config_dir }}"
+        state: directory
+        mode: "0700"
 
-      - name: Remove existing container
-        shell: docker rm {{ app_name }}
-        ignore_errors: yes
-        become_user: "{{ ansible_user }}"
+    - name: Copy private frontend runtime configuration
+      ansible.builtin.copy:
+        src: "{{ app_env_file }}"
+        dest: "{{ app_config_dir }}/frontend.env"
+        mode: "0600"
+      no_log: true
+      diff: false
 
-      - name: Check if traefik network exists
-        shell: docker network ls | grep traefik
-        register: traefik_network_check
-        ignore_errors: yes
-        become_user: "{{ ansible_user }}"
+    - name: Inspect the existing frontend container
+      ansible.builtin.command:
+        argv: [docker, container, inspect, --format, "{% raw %}{{.Id}}{% endraw %}", "{{ app_name }}"]
+      register: old_container
+      changed_when: false
+      failed_when: old_container.rc != 0 and 'No such' not in old_container.stderr
 
-      - name: Create traefik network if it doesn't exist
-        shell: docker network create traefik
-        when: traefik_network_check.rc != 0
-        become_user: "{{ ansible_user }}"
+    - name: Stop the existing frontend container
+      ansible.builtin.command:
+        argv: [docker, stop, "{{ app_name }}"]
+      when: old_container.rc == 0
 
-      - name: Display environment variables that will be used
-        debug:
-            msg: "Environment variables: {{ app_env_vars }}"
+    - name: Remove the stopped frontend container
+      ansible.builtin.command:
+        argv: [docker, rm, "{{ app_name }}"]
+      when: old_container.rc == 0
 
-      - name: Run new container with Traefik labels
-        shell: |
-            docker run -d \
-              --name {{ app_name }} \
-              --network traefik \
-              --restart unless-stopped \
-              -p {{ app_port }}:3000 \
-              {% for key, value in app_env_vars.items() %}
-              -e "{{ key }}={{ value }}" \
-              {% endfor %}
-              -l "traefik.enable=true" \
-              -l "traefik.http.routers.{{ app_name }}.rule=Host(\`{{ domain }}\`)" \
-              -l "traefik.http.routers.{{ app_name }}.entrypoints=web" \
-              -l "traefik.http.routers.{{ app_name }}-secure.rule=Host(\`{{ domain }}\`)" \
-              -l "traefik.http.routers.{{ app_name }}-secure.entrypoints=websecure" \
-              -l "traefik.http.routers.{{ app_name }}-secure.tls=true" \
-              -l "traefik.http.routers.{{ app_name }}-secure.tls.certresolver=letsencrypt" \
-              -l "traefik.http.middlewares.{{ app_name }}-redirect.redirectscheme.scheme=https" \
-              -l "traefik.http.middlewares.{{ app_name }}-redirect.redirectscheme.permanent=true" \
-              -l "traefik.http.routers.{{ app_name }}.middlewares={{ app_name }}-redirect" \
-              -l "traefik.http.services.{{ app_name }}.loadbalancer.server.port=3000" \
-              {{ app_image }}
-        become_user: "{{ ansible_user }}"
-        register: container_run
+    - name: Start the frontend with private configuration and Traefik routing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --detach
+          - --name
+          - "{{ app_name }}"
+          - --network
+          - traefik
+          - --restart
+          - unless-stopped
+          - --memory
+          - "{{ app_memory }}"
+          - --memory-swap
+          - "{{ app_memory }}"
+          - --publish
+          - "127.0.0.1:{{ app_port }}:3000"
+          - --env-file
+          - "{{ app_config_dir }}/frontend.env"
+          - --label
+          - traefik.enable=true
+          - --label
+          - "traefik.http.routers.{{ app_name }}.rule=Host(`{{ domain }}`)"
+          - --label
+          - "traefik.http.routers.{{ app_name }}.entrypoints=web"
+          - --label
+          - "traefik.http.routers.{{ app_name }}.middlewares={{ app_name }}-redirect"
+          - --label
+          - "traefik.http.middlewares.{{ app_name }}-redirect.redirectscheme.scheme=https"
+          - --label
+          - "traefik.http.middlewares.{{ app_name }}-redirect.redirectscheme.permanent=true"
+          - --label
+          - "traefik.http.routers.{{ app_name }}-secure.rule=Host(`{{ domain }}`)"
+          - --label
+          - "traefik.http.routers.{{ app_name }}-secure.entrypoints=websecure"
+          - --label
+          - "traefik.http.routers.{{ app_name }}-secure.tls.certresolver=letsencrypt"
+          - --label
+          - "traefik.http.services.{{ app_name }}.loadbalancer.server.port=3000"
+          - "{{ app_image }}"
 
-      - name: Display container run result
-        debug:
-            msg: "Container {{ 'started successfully' if container_run.rc == 0 else 'failed to start' }}"
+    - name: Require a successful application readiness response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ app_port }}/api/metadata"
+        status_code: 200
+        timeout: 10
+      register: health_check
+      retries: 12
+      delay: 5
+      until: health_check.status | default(0) == 200 and (health_check.json | default({})).get('status') == 'ok'
 
-      - name: Wait for container to be healthy
-        pause:
-            seconds: 15
-
-      - name: Check container status
-        shell: docker ps --filter "name={{ app_name }}"
-        become_user: "{{ ansible_user }}"
-        register: container_status
-
-      - name: Display container status
-        debug:
-            var: container_status.stdout_lines
-
-      - name: Wait for application to be ready
-        uri:
-            url: "http://localhost:{{ app_port }}"
-            method: GET
-            timeout: 30
-            status_code: [200, 302, 404] # Accept various status codes during startup
-        register: health_check
-        retries: 5
-        delay: 10
-        until: health_check.status is defined
-
-      - name: Display health check result
-        debug:
-            msg: "Application is {{ 'accessible' if health_check.status is defined else 'not accessible' }} on localhost:{{ app_port }}"
-
-      - name: Verify environment variables are set in container
-        shell: docker exec {{ app_name }} printenv | grep NEXT_PUBLIC_
-        become_user: "{{ ansible_user }}"
-        register: container_env_vars
-        ignore_errors: yes
-
-      - name: Display container environment variables
-        debug:
-            var: container_env_vars.stdout_lines
-
-      - name: Check container logs for any errors
-        shell: docker logs --tail 20 {{ app_name }}
-        become_user: "{{ ansible_user }}"
-        register: container_logs
-        ignore_errors: yes
-
-      - name: Display recent container logs
-        debug:
-            var: container_logs.stdout_lines
-
-      - name: Display access instructions
-        debug:
-            msg: |
-                Deployment complete! 
-
-                Local access: http://localhost:{{ app_port }}
-                External access: http://{{ domain }}:{{ app_port }}
-
-                Via Traefik with SSL: https://{{ domain }}
-                Via Traefik HTTP (redirects to HTTPS): http://{{ domain }}
-
-                To check logs: docker logs {{ app_name }}
-                To check status: docker ps --filter "name={{ app_name }}"
-                To check Traefik logs: docker logs traefik
+    - name: Report the deployed frontend release
+      ansible.builtin.debug:
+        msg: "Deployed {{ app_image }} at https://{{ domain }}; verify public HTTPS and Auth0 login before cutover."

@@ -1,19 +1,19 @@
 # Variables
-IMAGE_NAME = capacity-building-visualization
-TAG = latest
+IMAGE_NAME = datablox-frontend
+TAG ?= sha-$(shell git rev-parse HEAD)
 REGISTRY = ghcr.io
-GITHUB_USERNAME = darrensapalo
+GITHUB_USERNAME = adb-data-division
 FULL_IMAGE_NAME = $(REGISTRY)/$(GITHUB_USERNAME)/$(IMAGE_NAME):$(TAG)
 
 # Build the Docker image
 build:
 	docker build -t $(IMAGE_NAME):$(TAG) .
 
-# Tag the image for GCP
+# Tag the image for GHCR
 tag: build
 	docker tag $(IMAGE_NAME):$(TAG) $(FULL_IMAGE_NAME)
 
-# Push the image to GCP Container Registry
+# Push the image to GHCR
 push: tag
 	docker push $(FULL_IMAGE_NAME)
 
@@ -25,6 +25,6 @@ clean:
 all: build tag push
 
 deploy:
-	@cd ./ansible/deployments && ./deploy.sh
+	@bash ./ansible/deployments/deploy-app.sh $(TAG)
 
 .PHONY: build tag push clean all

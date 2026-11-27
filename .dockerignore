@@ -9,9 +9,11 @@ yarn-error.log*
 out
 build
 
-# Development files (keep .env and .env.local for build)
-.env.development
-.env.test
+# Credentials never enter the build context.
+.env*
+secrets/
+*.pem
+*.key
 
 # Version control
 .git
@@ -61,4 +63,4 @@ docker-compose*.yml
 
 # Other
 *.tgz
-*.tar.gz 
+*.tar.gz
