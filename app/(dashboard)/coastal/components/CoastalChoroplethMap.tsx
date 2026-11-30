@@ -4,7 +4,7 @@ import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Typography, Button, CircularProgress, IconButton } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import dynamic from 'next/dynamic';
-import { cellToParent, cellToLatLng, isValidCell } from 'h3-js';
+import { cellToParent, cellToLatLng, cellToBoundary, isValidCell } from 'h3-js';
 import { fetchSpatialGrid } from '@/services/coastalService';
 import {
   NO_DATA_COLOR,
@@ -251,6 +251,9 @@ let cachedDeckModules: {
   TextLayer: any;
 } | null = null;
 
+// Keeps antimeridian countries (Fiji) continuous: -179 becomes 181. No coastal data sits near -90.
+const unwrapLng = (lng: number) => (lng < -90 ? lng + 360 : lng);
+
 // Location centers
 const LOCATION_COORDINATES: Record<string, { lat: number; lng: number; zoom: number }> = {
   bali: { lat: -8.52, lng: 115.22, zoom: 11 },
@@ -282,6 +285,7 @@ const LOCATION_COORDINATES: Record<string, { lat: number; lng: number; zoom: num
   'cox\'s bazar': { lat: 21.43, lng: 91.98, zoom: 11 },
   mongla: { lat: 22.49, lng: 89.60, zoom: 11 },
   bgd: { lat: 22.28, lng: 91.80, zoom: 10 },
+  fji: { lat: -17.71, lng: 178.07, zoom: 8 },
 };
 
 const KNOWN_LOCATION_AOIS: Record<string, string[]> = {
@@ -471,7 +475,12 @@ function CoastalChoroplethMapClient({
               feature.geometry.coordinates[0]
             ) {
               coords = (feature.geometry.coordinates[0] as [number, number][]).map(
-                ([lng, lat]) => [lat, lng]
+                ([lng, lat]) => [lat, unwrapLng(lng)]
+              );
+            } else if (feature.geometry?.type === 'MultiPolygon' && feature.properties?.h3_index) {
+              // Antimeridian hexes come split into parts; rebuild one ring from the H3 cell.
+              coords = cellToBoundary(String(feature.properties.h3_index)).map(
+                ([lat, lng]) => [lat, unwrapLng(lng)] as [number, number]
               );
             }
 
@@ -723,7 +732,7 @@ function CoastalChoroplethMapClient({
       seeds.push({
         id: parent,
         lat,
-        lng,
+        lng: unwrapLng(lng),
         sumChlor: g.sumChlor,
         countChlor: g.countChlor,
         sumSst: g.sumSst,
